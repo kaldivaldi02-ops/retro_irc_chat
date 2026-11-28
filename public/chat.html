@@ -55,6 +55,7 @@ let currentRoom = 'general';
 let myUsername = '';
 let blocks = [];
 let online = [];
+let previousOnline = new Set();
 
 const messagesEl = document.getElementById('messages');
 const input = document.getElementById('input');
@@ -62,6 +63,32 @@ const roomsEl = document.getElementById('rooms');
 const onlineEl = document.getElementById('online');
 const blocklistEl = document.getElementById('blocklist');
 const meEl = document.getElementById('me');
+
+// Classic-style notification sounds using Web Audio API
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playTone(freq, duration, type = 'square', volume = 0.1) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+function playJoinSound() {
+  // Short rising beep (classic join)
+  playTone(440, 0.08, 'square', 0.08);
+  setTimeout(() => playTone(660, 0.1, 'square', 0.08), 90);
+}
+function playPMSound() {
+  // Double beep for private message
+  playTone(880, 0.12, 'square', 0.1);
+  setTimeout(() => playTone(660, 0.15, 'square', 0.1), 140);
+}
 
 socket.on('init', (data) => {
   myUsername = data.username;
@@ -73,9 +100,22 @@ socket.on('init', (data) => {
   socket.emit('join', currentRoom);
 });
 
-socket.on('message', renderMessage);
-socket.on('pm', renderMessage);
+socket.on('whois', (info) => {
+  const div = document.createElement('div');
+  div.className = 'msg';
+  div.innerHTML = `<span class="time">[WHOIS]</span> ${escape(info)}`;
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+});
 socket.on('presence', (list) => {
+  const newOnline = new Set(list);
+  // Play join sound for newly appeared users (not yourself)
+  newOnline.forEach(u => {
+    if (u !== myUsername && !previousOnline.has(u) && previousOnline.size > 0) {
+      playJoinSound();
+    }
+  });
+  previousOnline = newOnline;
   online = list;
   renderOnline();
 });
@@ -113,6 +153,8 @@ function renderMessage(msg) {
   if (msg.type === 'pm') {
     const dir = msg.from === myUsername ? `→ ${msg.to}` : `← ${msg.from}`;
     div.innerHTML = `<span class="time">[${time}]</span> <span class="nick">${dir}:</span> ${escape(msg.text)}`;
+    // Play sound only for incoming PMs
+    if (msg.from !== myUsername) playPMSound();
   } else {
     div.innerHTML = `<span class="time">[${time}]</span> <span class="nick"><${escape(msg.username)}></span> ${escape(msg.text)}`;
   }
@@ -151,6 +193,9 @@ function send() {
     const to = parts.shift();
     const msg = parts.join(' ');
     if (to && msg) socket.emit('pm', { to, text: msg });
+  } else if (text.startsWith('/whois ')) {
+    const target = text.slice(7).trim();
+    if (target) socket.emit('whois', target);
   } else if (text.startsWith('/block ')) {
     socket.emit('block', text.slice(7).trim());
   } else if (text.startsWith('/unblock ')) {
