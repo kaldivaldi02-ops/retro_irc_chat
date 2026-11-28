@@ -23,7 +23,7 @@ function saveDB() { fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2)); }
 const onlineUsers = new Map();
 
 const sessionMiddleware = session({
-  secret: 'retro-irc-secret-change-me',
+  secret: process.env.SESSION_SECRET || 'retro-irc-secret-change-me',
   resave: false,
   saveUninitialized: false,
   cookie: { maxAge: 24 * 60 * 60 * 1000 }

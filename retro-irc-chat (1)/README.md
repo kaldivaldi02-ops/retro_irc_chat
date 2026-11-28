@@ -1,35 +1,37 @@
 # Retro IRC-Style Chat
 
-Self-contained prototype for an adult-oriented site chat.
+Ready for Render.com
 
 ## Features
-- Retro terminal look (green-on-black)
-- Forced registration / login
-- Multiple channels: #general #toys #reviews #offtopic
-- Message history (saved to db.json)
-- Private messages (`/pm nickname message`)
-- Block / unblock (blocks hide online status from each other)
-- IP logging on register + last IP / last seen
-- Simple admin JSON endpoint: `/admin/users`
+- Retro terminal look
+- Registration / login
+- Multiple channels
+- Message history
+- Private messages
+- Block / unblock (hides online status)
+- IP logging
 
-## Run
+## Deploy on Render (easiest)
+
+1. Go to [render.com](https://render.com) and sign up (free).
+2. Click **New** → **Blueprint**.
+3. Connect your GitHub (or upload the files as a repo).
+4. Render will detect `render.yaml` and deploy automatically.
+
+**Or manual:**
+1. New → Web Service
+2. Connect the repo
+3. Build command: `npm install`
+4. Start command: `node server.js`
+5. Choose Free plan
+
+## Important notes
+- On the free plan the disk is temporary — the `db.json` file (users, messages) resets when the service restarts or redeploys. Fine for testing.
+- For permanent data later we can switch to a free PostgreSQL database on Render.
+
+## Local run
 ```bash
 npm install
 node server.js
 ```
 Open http://localhost:3000
-
-## Commands in chat
-- Normal message → public in current room
-- `/pm nickname text` → private message
-- `/block nickname`
-- `/unblock nickname`
-- Click a user in the online list to start a PM
-
-## Notes
-- Database is a simple `db.json` file (fine for prototype; switch to PostgreSQL/SQLite for production).
-- Admin endpoint is open for the prototype — protect it in real use.
-- Change the session secret in `server.js`.
-- For production: HTTPS, rate limiting, age gate, proper password rules, etc.
-
-IP addresses are logged for abuse handling as requested.
