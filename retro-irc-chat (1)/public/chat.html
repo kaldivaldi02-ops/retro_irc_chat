@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Retro IRC Chat</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #000; color: #0f0; font-family: 'Courier New', Courier, monospace; height: 100vh; display: flex; flex-direction: column; }
+header { background: #111; padding: 8px 12px; border-bottom: 1px solid #0f0; display: flex; justify-content: space-between; }
+#rooms { background: #111; padding: 6px; border-bottom: 1px solid #333; }
+#rooms button { background: #000; color: #0f0; border: 1px solid #0f0; margin-right: 6px; padding: 4px 10px; cursor: pointer; font-family: inherit; }
+#rooms button.active { background: #0f0; color: #000; }
+#main { display: flex; flex: 1; overflow: hidden; }
+#messages { flex: 1; overflow-y: auto; padding: 10px; }
+#sidebar { width: 220px; border-left: 1px solid #0f0; padding: 10px; overflow-y: auto; }
+.msg { margin: 2px 0; }
+.msg .nick { color: #ff0; }
+.msg .time { color: #666; font-size: 0.85em; }
+.pm { color: #f0f; }
+#input-area { display: flex; border-top: 1px solid #0f0; }
+#input { flex: 1; background: #000; color: #0f0; border: none; padding: 10px; font-family: inherit; font-size: 16px; }
+#send { background: #0f0; color: #000; border: none; padding: 0 20px; cursor: pointer; }
+.user { cursor: pointer; padding: 2px 0; }
+.user:hover { background: #222; }
+#blocks { margin-top: 15px; font-size: 0.9em; }
+#blocks li { cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div>== RETRO CHAT == <span id="me"></span></div>
+  <div><a href="/logout" style="color:#0f0">logout</a></div>
+</header>
+<div id="rooms"></div>
+<div id="main">
+  <div id="messages"></div>
+  <div id="sidebar">
+    <div><strong>ONLINE</strong></div>
+    <div id="online"></div>
+    <div id="blocks">
+      <strong>BLOCKED</strong>
+      <ul id="blocklist"></ul>
+    </div>
+  </div>
+</div>
+<div id="input-area">
+  <input id="input" placeholder="Type message... (/pm nick text to private message)" autocomplete="off">
+  <button id="send">SEND</button>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+let currentRoom = 'general';
+let myUsername = '';
+let blocks = [];
+let online = [];
+
+const messagesEl = document.getElementById('messages');
+const input = document.getElementById('input');
+const roomsEl = document.getElementById('rooms');
+const onlineEl = document.getElementById('online');
+const blocklistEl = document.getElementById('blocklist');
+const meEl = document.getElementById('me');
+
+socket.on('init', (data) => {
+  myUsername = data.username;
+  meEl.textContent = `(${myUsername})`;
+  blocks = data.blocks || [];
+  renderRooms(data.rooms);
+  data.history.filter(m => m.room === currentRoom || m.type === 'pm').forEach(renderMessage);
+  renderBlocks();
+  socket.emit('join', currentRoom);
+});
+
+socket.on('message', renderMessage);
+socket.on('pm', renderMessage);
+socket.on('presence', (list) => {
+  online = list;
+  renderOnline();
+});
+socket.on('blocks', (list) => {
+  blocks = list;
+  renderBlocks();
+});
+
+function renderRooms(rooms) {
+  roomsEl.innerHTML = '';
+  rooms.forEach(r => {
+    const btn = document.createElement('button');
+    btn.textContent = '#' + r;
+    btn.onclick = () => switchRoom(r);
+    if (r === currentRoom) btn.classList.add('active');
+    roomsEl.appendChild(btn);
+  });
+}
+
+function switchRoom(room) {
+  currentRoom = room;
+  messagesEl.innerHTML = '';
+  document.querySelectorAll('#rooms button').forEach(b => {
+    b.classList.toggle('active', b.textContent === '#' + room);
+  });
+  // History is already sent on init; for simplicity we re-filter from memory or re-request (prototype keeps all client-side for now)
+  socket.emit('join', room);
+}
+
+function renderMessage(msg) {
+  if (msg.type === 'public' && msg.room !== currentRoom) return;
+  const div = document.createElement('div');
+  div.className = 'msg' + (msg.type === 'pm' ? ' pm' : '');
+  const time = new Date(msg.timestamp).toLocaleTimeString();
+  if (msg.type === 'pm') {
+    const dir = msg.from === myUsername ? `→ ${msg.to}` : `← ${msg.from}`;
+    div.innerHTML = `<span class="time">[${time}]</span> <span class="nick">${dir}:</span> ${escape(msg.text)}`;
+  } else {
+    div.innerHTML = `<span class="time">[${time}]</span> <span class="nick"><${escape(msg.username)}></span> ${escape(msg.text)}`;
+  }
+  messagesEl.appendChild(div);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function renderOnline() {
+  onlineEl.innerHTML = '';
+  online.filter(u => u !== myUsername).forEach(u => {
+    const d = document.createElement('div');
+    d.className = 'user';
+    d.textContent = u;
+    d.onclick = () => { input.value = `/pm ${u} `; input.focus(); };
+    onlineEl.appendChild(d);
+  });
+}
+
+function renderBlocks() {
+  blocklistEl.innerHTML = '';
+  blocks.forEach(b => {
+    const li = document.createElement('li');
+    li.textContent = b + ' (click to unblock)';
+    li.onclick = () => socket.emit('unblock', b);
+    blocklistEl.appendChild(li);
+  });
+}
+
+function escape(s) { return s.replace(/[&<>]/g, c => ({'&':'&','<':'<','>':'>'}[c])); }
+
+function send() {
+  const text = input.value.trim();
+  if (!text) return;
+  if (text.startsWith('/pm ')) {
+    const parts = text.slice(4).split(' ');
+    const to = parts.shift();
+    const msg = parts.join(' ');
+    if (to && msg) socket.emit('pm', { to, text: msg });
+  } else if (text.startsWith('/block ')) {
+    socket.emit('block', text.slice(7).trim());
+  } else if (text.startsWith('/unblock ')) {
+    socket.emit('unblock', text.slice(9).trim());
+  } else {
+    socket.emit('message', { room: currentRoom, text });
+  }
+  input.value = '';
+}
+
+document.getElementById('send').onclick = send;
+input.onkeydown = (e) => { if (e.key === 'Enter') send(); };
+
+// Context menu style block on online list (simple right-click alternative via command)
+</script>
+</body>
+</html>
