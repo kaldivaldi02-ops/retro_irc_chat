@@ -6,6 +6,7 @@ const bcrypt = require('bcrypt');
 const cookieParser = require('cookie-parser');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -13,6 +14,8 @@ const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
 const DB_FILE = path.join(__dirname, 'db.json');
+const BASE_URL = process.env.BASE_URL || `http://localhost:${PORT}`;
+const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 
 let db = { users: [], messages: [], blocks: [], rooms: ['general', 'toys', 'reviews', 'offtopic'] };
 if (fs.existsSync(DB_FILE)) {
@@ -44,7 +47,34 @@ function requireAuth(req, res, next) {
   res.redirect('/login.html');
 }
 
+async function sendEmail(to, subject, html) {
+  if (!RESEND_API_KEY) {
+    console.log('No RESEND_API_KEY – email not sent:', subject, to);
+    return;
+  }
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: 'Retro Chat <onboarding@resend.dev>',
+        to,
+        subject,
+        html
+      })
+    });
+    if (!res.ok) console.error('Email error', await res.text());
+  } catch (e) {
+    console.error('Email failed', e);
+  }
+}
+
 app.get('/', requireAuth, (req, res) => {
+  const user = db.users.find(u => u.id === req.session.userId);
+  if (!user || !user.verified) return res.redirect('/login.html?error=verify');
   res.sendFile(path.join(__dirname, 'public', 'chat.html'));
 });
 
@@ -58,19 +88,34 @@ app.get('/register.html', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'register.html'));
 });
 
+app.get('/forgot.html', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'forgot.html'));
+});
+
+app.get('/reset.html', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'reset.html'));
+});
+
 app.post('/register', async (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password || username.length < 3 || password.length < 4) {
-    return res.status(400).send('Username min 3 chars, password min 4');
+  const { username, password, email } = req.body;
+  if (!username || !password || !email || username.length < 3 || password.length < 4) {
+    return res.status(400).send('Username min 3, password min 4, and email required');
   }
   if (db.users.find(u => u.username.toLowerCase() === username.toLowerCase())) {
     return res.status(400).send('Username taken');
   }
+  if (db.users.find(u => u.email && u.email.toLowerCase() === email.toLowerCase())) {
+    return res.status(400).send('Email already registered');
+  }
   const hash = await bcrypt.hash(password, 10);
+  const token = crypto.randomBytes(32).toString('hex');
   const user = {
     id: Date.now().toString(),
     username,
+    email: email.toLowerCase(),
     password: hash,
+    verified: false,
+    verifyToken: token,
     ip: getIP(req),
     registeredAt: new Date().toISOString(),
     lastIP: getIP(req),
@@ -78,9 +123,22 @@ app.post('/register', async (req, res) => {
   };
   db.users.push(user);
   saveDB();
-  req.session.userId = user.id;
-  req.session.username = user.username;
-  res.redirect('/');
+
+  const link = `${BASE_URL}/verify?token=${token}`;
+  await sendEmail(email, 'Confirm your Retro Chat account',
+    `<p>Click to confirm your account:</p><p><a href="${link}">${link}</a></p>`);
+
+  res.send(`Account created. Check your email (${email}) for the confirmation link. Then <a href="/login.html">login</a>.`);
+});
+
+app.get('/verify', (req, res) => {
+  const { token } = req.query;
+  const user = db.users.find(u => u.verifyToken === token);
+  if (!user) return res.status(400).send('Invalid or expired link');
+  user.verified = true;
+  delete user.verifyToken;
+  saveDB();
+  res.send('Email confirmed! You can now <a href="/login.html">login</a>.');
 });
 
 app.post('/login', async (req, res) => {
@@ -89,12 +147,42 @@ app.post('/login', async (req, res) => {
   if (!user || !(await bcrypt.compare(password, user.password))) {
     return res.status(401).send('Invalid credentials');
   }
+  if (!user.verified) {
+    return res.status(403).send('Please confirm your email first. Check your inbox.');
+  }
   user.lastIP = getIP(req);
   user.lastSeen = new Date().toISOString();
   saveDB();
   req.session.userId = user.id;
   req.session.username = user.username;
   res.redirect('/');
+});
+
+app.post('/forgot', async (req, res) => {
+  const { email } = req.body;
+  const user = db.users.find(u => u.email && u.email.toLowerCase() === email.toLowerCase());
+  if (user) {
+    const token = crypto.randomBytes(32).toString('hex');
+    user.resetToken = token;
+    user.resetExpires = Date.now() + 3600000; // 1 hour
+    saveDB();
+    const link = `${BASE_URL}/reset.html?token=${token}`;
+    await sendEmail(email, 'Reset your Retro Chat password',
+      `<p>Click to reset your password (valid 1 hour):</p><p><a href="${link}">${link}</a></p>`);
+  }
+  res.send('If that email is registered, a reset link was sent. Check your inbox.');
+});
+
+app.post('/reset', async (req, res) => {
+  const { token, password } = req.body;
+  if (!password || password.length < 4) return res.status(400).send('Password min 4 chars');
+  const user = db.users.find(u => u.resetToken === token && u.resetExpires > Date.now());
+  if (!user) return res.status(400).send('Invalid or expired reset link');
+  user.password = await bcrypt.hash(password, 10);
+  delete user.resetToken;
+  delete user.resetExpires;
+  saveDB();
+  res.send('Password updated. You can now <a href="/login.html">login</a>.');
 });
 
 app.get('/logout', (req, res) => {
@@ -107,6 +195,8 @@ app.get('/admin/users', (req, res) => {
   const list = db.users.map(u => ({
     id: u.id,
     username: u.username,
+    email: u.email,
+    verified: u.verified,
     ip: u.ip,
     lastIP: u.lastIP,
     registeredAt: u.registeredAt,
@@ -115,7 +205,7 @@ app.get('/admin/users', (req, res) => {
   res.json(list);
 });
 
-// Share session with Socket.io
+// Socket.io (same as before)
 io.use((socket, next) => {
   sessionMiddleware(socket.request, {}, next);
 });
@@ -127,16 +217,18 @@ io.on('connection', (socket) => {
     return;
   }
   const username = sess.username;
+  const user = db.users.find(u => u.id === sess.userId);
+  if (!user || !user.verified) {
+    socket.disconnect();
+    return;
+  }
   socket.username = username;
   onlineUsers.set(username, socket.id);
   console.log(`${username} connected from ${socket.handshake.address}`);
 
-  const user = db.users.find(u => u.username === username);
-  if (user) {
-    user.lastSeen = new Date().toISOString();
-    user.lastIP = socket.handshake.address;
-    saveDB();
-  }
+  user.lastSeen = new Date().toISOString();
+  user.lastIP = socket.handshake.address;
+  saveDB();
 
   db.rooms.forEach(room => socket.join(room));
 
@@ -229,6 +321,6 @@ function broadcastPresence() {
 }
 
 server.listen(PORT, () => {
-  console.log(`Retro IRC chat running at http://localhost:${PORT}`);
-  console.log(`Admin users (JSON): http://localhost:${PORT}/admin/users`);
+  console.log(`Retro IRC chat running at ${BASE_URL}`);
+  console.log(`Admin users (JSON): ${BASE_URL}/admin/users`);
 });
