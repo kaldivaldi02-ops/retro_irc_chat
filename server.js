@@ -97,9 +97,13 @@ app.get('/reset.html', (req, res) => {
 });
 
 app.post('/register', async (req, res) => {
-  const { username, password, email } = req.body;
-  if (!username || !password || !email || username.length < 3 || password.length < 4) {
-    return res.status(400).send('Username min 3, password min 4, and email required');
+  const { username, password, email, age, sex } = req.body;
+  if (!username || !password || !email || !age || !sex || username.length < 3 || password.length < 4) {
+    return res.status(400).send('Username min 3, password min 4, email, age and sex required');
+  }
+  const ageNum = parseInt(age, 10);
+  if (isNaN(ageNum) || ageNum < 18 || ageNum > 120) {
+    return res.status(400).send('Age must be a number between 18 and 120');
   }
   if (db.users.find(u => u.username.toLowerCase() === username.toLowerCase())) {
     return res.status(400).send('Username taken');
@@ -113,6 +117,8 @@ app.post('/register', async (req, res) => {
     id: Date.now().toString(),
     username,
     email: email.toLowerCase(),
+    age: ageNum,
+    sex: String(sex).slice(0, 30),
     password: hash,
     verified: false,
     verifyToken: token,
@@ -292,6 +298,21 @@ io.on('connection', (socket) => {
     saveDB();
     socket.emit('blocks', db.blocks.filter(b => b.blocker === username).map(b => b.blocked));
     broadcastPresence();
+  });
+
+  socket.on('whois', (target) => {
+    if (!target) return;
+    const targetUser = db.users.find(u => u.username.toLowerCase() === String(target).toLowerCase());
+    if (!targetUser) {
+      socket.emit('whois', `No such user: ${target}`);
+      return;
+    }
+    if (!onlineUsers.has(targetUser.username)) {
+      socket.emit('whois', `${targetUser.username} is not online`);
+      return;
+    }
+    const info = `${targetUser.username} | Age: ${targetUser.age || '?'} | Sex: ${targetUser.sex || '?'} | Online`;
+    socket.emit('whois', info);
   });
 
   socket.on('join', (room) => {
