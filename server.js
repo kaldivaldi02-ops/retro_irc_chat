@@ -81,6 +81,8 @@ app.get('/', requireAuth, (req, res) => {
 app.get('/login', (req, res) => res.redirect('/login.html'));
 app.get('/register', (req, res) => res.redirect('/register.html'));
 app.get('/forgot', (req, res) => res.redirect('/forgot.html'));
+
+app.get('/login.html', (req, res) => {
   if (req.session.userId) return res.redirect('/');
   res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
