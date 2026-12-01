@@ -323,8 +323,10 @@ io.on('connection', (socket) => {
     socket.emit('whois', info);
   });
 
-  socket.on('join', (room) => {
-    if (db.rooms.includes(room)) socket.join(room);
+  socket.on('getHistory', (room) => {
+    if (!db.rooms.includes(room)) return;
+    const history = db.messages.filter(m => m.room === room || m.type === 'pm').slice(-200);
+    socket.emit('history', history);
   });
 
   socket.on('disconnect', () => {

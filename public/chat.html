@@ -112,6 +112,12 @@ socket.on('whois', (info) => {
   messagesEl.appendChild(div);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 });
+socket.on('history', (history) => {
+  messagesEl.innerHTML = '';
+  history.forEach(renderMessage);
+});
+socket.on('message', renderMessage);
+socket.on('pm', renderMessage);
 socket.on('presence', (list) => {
   const newOnline = new Set(list);
   // Play join sound for newly appeared users (not yourself)
@@ -196,13 +202,15 @@ function escape(s) { return s.replace(/[&<>]/g, c => ({'&':'&','<':'<','>':'>'}[
 function send() {
   const text = input.value.trim();
   const fileInput = document.getElementById('imageUpload');
-  const file = fileInput.files[0];
+  const file = fileInput ? fileInput.files[0] : null;
+
+  if (!text && !file) return;
 
   if (text.startsWith('/pm ') || (file && text.startsWith('/pm '))) {
     const parts = text.slice(4).split(' ');
     const to = parts.shift();
     const msgText = parts.join(' ');
-    if (!to) return;
+    if (!to) { input.value = ''; return; }
 
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
@@ -212,7 +220,7 @@ function send() {
       const reader = new FileReader();
       reader.onload = () => {
         socket.emit('pm', { to, text: msgText, image: reader.result });
-        fileInput.value = '';
+        if (fileInput) fileInput.value = '';
       };
       reader.readAsDataURL(file);
     } else if (msgText) {
@@ -226,6 +234,15 @@ function send() {
   } else if (text.startsWith('/unblock ')) {
     socket.emit('unblock', text.slice(9).trim());
   } else if (text) {
+    // Show immediately
+    const localMsg = {
+      room: currentRoom,
+      username: myUsername,
+      text: text,
+      timestamp: new Date().toISOString(),
+      type: 'public'
+    };
+    renderMessage(localMsg);
     socket.emit('message', { room: currentRoom, text });
   }
   input.value = '';
