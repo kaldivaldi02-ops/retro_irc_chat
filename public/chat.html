@@ -47,7 +47,9 @@ header { background: #111; padding: 8px 12px; border-bottom: 1px solid #0f0; dis
   </div>
 </div>
 <div id="input-area">
-  <input id="input" placeholder="Type message... (/pm nick text to private message)" autocomplete="off">
+  <input id="input" placeholder="Type message... (/pm nick text) or attach image for PM" autocomplete="off">
+  <input type="file" id="imageUpload" accept="image/*" style="display:none">
+  <button id="attach" title="Attach image to next PM">📎</button>
   <button id="send">SEND</button>
 </div>
 
@@ -155,8 +157,11 @@ function renderMessage(msg) {
   const time = new Date(msg.timestamp).toLocaleTimeString();
   if (msg.type === 'pm') {
     const dir = msg.from === myUsername ? `→ ${msg.to}` : `← ${msg.from}`;
-    div.innerHTML = `<span class="time">[${time}]</span> <span class="nick">${dir}:</span> ${escape(msg.text)}`;
-    // Play sound only for incoming PMs
+    let content = escape(msg.text || '');
+    if (msg.image) {
+      content += `<br><img src="${msg.image}" style="max-width:300px; max-height:300px; margin-top:4px; border:1px solid #0f0;">`;
+    }
+    div.innerHTML = `<span class="time">[${time}]</span> <span class="nick">${dir}:</span> ${content}`;
     if (msg.from !== myUsername) playPMSound();
   } else {
     div.innerHTML = `<span class="time">[${time}]</span> <span class="nick"><${escape(msg.username)}></span> ${escape(msg.text)}`;
@@ -190,12 +195,29 @@ function escape(s) { return s.replace(/[&<>]/g, c => ({'&':'&','<':'<','>':'>'}[
 
 function send() {
   const text = input.value.trim();
-  if (!text) return;
-  if (text.startsWith('/pm ')) {
+  const fileInput = document.getElementById('imageUpload');
+  const file = fileInput.files[0];
+
+  if (text.startsWith('/pm ') || (file && text.startsWith('/pm '))) {
     const parts = text.slice(4).split(' ');
     const to = parts.shift();
-    const msg = parts.join(' ');
-    if (to && msg) socket.emit('pm', { to, text: msg });
+    const msgText = parts.join(' ');
+    if (!to) return;
+
+    if (file) {
+      if (file.size > 2 * 1024 * 1024) {
+        alert('Image too big (max 2 MB)');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        socket.emit('pm', { to, text: msgText, image: reader.result });
+        fileInput.value = '';
+      };
+      reader.readAsDataURL(file);
+    } else if (msgText) {
+      socket.emit('pm', { to, text: msgText });
+    }
   } else if (text.startsWith('/whois ')) {
     const target = text.slice(7).trim();
     if (target) socket.emit('whois', target);
@@ -203,12 +225,13 @@ function send() {
     socket.emit('block', text.slice(7).trim());
   } else if (text.startsWith('/unblock ')) {
     socket.emit('unblock', text.slice(9).trim());
-  } else {
+  } else if (text) {
     socket.emit('message', { room: currentRoom, text });
   }
   input.value = '';
 }
 
+document.getElementById('attach').onclick = () => document.getElementById('imageUpload').click();
 document.getElementById('send').onclick = send;
 input.onkeydown = (e) => { if (e.key === 'Enter') send(); };
 

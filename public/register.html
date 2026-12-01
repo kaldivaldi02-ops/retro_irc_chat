@@ -9,6 +9,7 @@ form { max-width: 400px; }
 input { background: #111; color: #0f0; border: 1px solid #0f0; padding: 8px; width: 100%; margin: 8px 0; font-family: inherit; }
 button { background: #0f0; color: #000; border: none; padding: 10px 20px; cursor: pointer; font-family: inherit; }
 a { color: #0f0; }
+label { display: block; margin-top: 10px; font-size: 0.9em; }
 </style>
 </head>
 <body>
@@ -16,8 +17,12 @@ a { color: #0f0; }
 <form method="POST" action="/register">
   <input name="username" placeholder="username" required minlength="3">
   <input name="email" type="email" placeholder="email" required>
-  <input name="age" type="number" placeholder="age" required min="18" max="120">
-  <input name="sex" placeholder="sex (e.g. male, female, other)" required>
+  <label>Aldur/Age</label>
+  <input name="age" type="number" placeholder="Aldur/Age" required min="18" max="120">
+  <label>Gender/Kyn</label>
+  <input name="sex" placeholder="Gender/Kyn" required>
+  <label>Kynþáttur/Race</label>
+  <input name="race" placeholder="Kynþáttur/Race" required>
   <input name="password" type="password" placeholder="password" required minlength="4">
   <button type="submit">Create Account</button>
 </form>
