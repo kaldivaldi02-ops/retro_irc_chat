@@ -101,13 +101,13 @@ app.get('/reset.html', (req, res) => {
 });
 
 app.post('/register', async (req, res) => {
-  const { username, password, email, age, sex } = req.body;
-  if (!username || !password || !email || !age || !sex || username.length < 3 || password.length < 4) {
-    return res.status(400).send('Username min 3, password min 4, email, age and sex required');
+  const { username, password, email, age, sex, race } = req.body;
+  if (!username || !password || !email || !age || !sex || !race || username.length < 3 || password.length < 4) {
+    return res.status(400).send('Username min 3, password min 4, email, Aldur/Age, Gender/Kyn and Kynþáttur/Race required');
   }
   const ageNum = parseInt(age, 10);
   if (isNaN(ageNum) || ageNum < 18 || ageNum > 120) {
-    return res.status(400).send('Age must be a number between 18 and 120');
+    return res.status(400).send('Aldur/Age must be a number between 18 and 120');
   }
   if (db.users.find(u => u.username.toLowerCase() === username.toLowerCase())) {
     return res.status(400).send('Username taken');
@@ -123,6 +123,7 @@ app.post('/register', async (req, res) => {
     email: email.toLowerCase(),
     age: ageNum,
     sex: String(sex).slice(0, 30),
+    race: String(race).slice(0, 40),
     password: hash,
     verified: false,
     verifyToken: token,
@@ -269,18 +270,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('pm', (data) => {
-    const { to, text } = data;
-    if (!text || !to || to === username) return;
+    const { to, text, image } = data;
+    if ((!text && !image) || !to || to === username) return;
     if (isBlocked(to, username) || isBlocked(username, to)) return;
+    if (image && image.length > 3 * 1024 * 1024) return; // ~2MB limit after base64
     const msg = {
       id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
       from: username,
       to,
-      text: String(text).slice(0, 500),
+      text: text ? String(text).slice(0, 500) : '',
+      image: image || null,
       timestamp: new Date().toISOString(),
       type: 'pm'
     };
     db.messages.push(msg);
+    if (db.messages.length > 2000) db.messages = db.messages.slice(-1500);
     saveDB();
     const targetId = onlineUsers.get(to);
     if (targetId) io.to(targetId).emit('pm', msg);
@@ -315,7 +319,7 @@ io.on('connection', (socket) => {
       socket.emit('whois', `${targetUser.username} is not online`);
       return;
     }
-    const info = `${targetUser.username} | Age: ${targetUser.age || '?'} | Sex: ${targetUser.sex || '?'} | Online`;
+    const info = `${targetUser.username} | Aldur/Age: ${targetUser.age || '?'} | Gender/Kyn: ${targetUser.sex || '?'} | Kynþáttur/Race: ${targetUser.race || '?'} | Online`;
     socket.emit('whois', info);
   });
 
